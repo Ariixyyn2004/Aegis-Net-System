@@ -141,9 +141,9 @@ def _parse_l4_payload(
     total_len: int,
     icmp_label: str,
 ) -> Optional[PacketEvent]:
-    if proto_num == 6 and len(l4) >= 16:  # TCP
-        src_port, dst_port, _, _, _, tcp_flags = struct.unpack("!HHIIHH", l4[:16])
-        flags = tcp_flags & 0x3F
+    if proto_num == 6 and len(l4) >= 14:  # TCP
+        src_port, dst_port, _, _, offset_flags = struct.unpack("!HHIIH", l4[:14])
+        flags = offset_flags & 0x3F
         return PacketEvent(
             timestamp=ts,
             src_ip=src_ip,

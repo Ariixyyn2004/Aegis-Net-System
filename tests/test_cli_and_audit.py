@@ -78,7 +78,7 @@ def test_parse_ipv4_icmp_and_ipv6_tcp():
     src_v6 = socket.inet_pton(socket.AF_INET6, "2001:db8::1")
     dst_v6 = socket.inet_pton(socket.AF_INET6, "2001:db8::2")
     ipv6_hdr = struct.pack("!IHBB16s16s", 6 << 28, 20, 6, 64, src_v6, dst_v6)
-    tcp_hdr = struct.pack("!HHIIHHH", 54321, 443, 1, 0, (5 << 12) | 0x02, 1024, 0)
+    tcp_hdr = struct.pack("!HHIIHHHH", 54321, 443, 1, 0, (5 << 12) | 0x02, 1024, 0, 0)
     v6_pkt = _parse_ethernet_frame(
         eth_dst + eth_src + struct.pack("!H", 0x86DD) + ipv6_hdr + tcp_hdr, 51.0
     )
