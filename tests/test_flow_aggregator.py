@@ -63,3 +63,41 @@ def test_window_pruning_and_idle_eviction():
 
     expired = agg.evict_idle(now=150.0)
     assert ("10.0.0.5", "10.0.0.1", 51234, 22, "TCP") in expired
+
+
+def test_bidirectional_asymmetry_and_iat():
+    agg = FlowAggregator(short_window_sec=10.0, long_window_sec=60.0)
+    agg.ingest(
+        PacketEvent(
+            timestamp=10.0,
+            src_ip="10.0.0.5",
+            dst_ip="10.0.0.1",
+            src_port=51234,
+            dst_port=443,
+            protocol="TCP",
+            length=300,
+            syn=True,
+        )
+    )
+    reply = agg.ingest(
+        PacketEvent(
+            timestamp=12.0,
+            src_ip="10.0.0.1",
+            dst_ip="10.0.0.5",
+            src_port=443,
+            dst_port=51234,
+            protocol="TCP",
+            length=100,
+            syn=True,
+            ack=True,
+        )
+    )
+
+    assert reply.flow_key == ("10.0.0.5", "10.0.0.1", 51234, 443, "TCP")
+    assert reply.long_pkt_count == 2
+    assert reply.fwd_bytes == 300
+    assert reply.rev_bytes == 100
+    assert reply.total_bytes == 400
+    assert reply.byte_asymmetry == 0.5
+    assert reply.mean_iat == 2.0
+    assert reply.max_iat == 2.0

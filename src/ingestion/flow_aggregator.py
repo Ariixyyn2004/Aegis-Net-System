@@ -29,6 +29,11 @@ class FlowFeatures:
     short_pkt_rate: float
     long_pkt_rate: float
     total_bytes: int
+    fwd_bytes: int
+    rev_bytes: int
+    byte_asymmetry: float
+    mean_iat: float
+    max_iat: float
     syn_ratio: float
     ack_ratio: float
     rst_ratio: float
@@ -40,13 +45,23 @@ class _FlowState:
     def __init__(self, flow_key: FiveTuple, max_window: float) -> None:
         self.flow_key = flow_key
         self.max_window = max_window
-        self.events: deque[Tuple[float, int, bool, bool, bool, bool, int]] = deque()
+        # (timestamp, length, is_forward, syn, ack, rst, fin, dst_port)
+        self.events: deque[Tuple[float, int, bool, bool, bool, bool, bool, int]] = deque()
         self.last_seen: float = 0.0
 
-    def add_event(self, pkt: PacketEvent) -> None:
+    def add_event(self, pkt: PacketEvent, is_forward: bool) -> None:
         self.last_seen = pkt.timestamp
         self.events.append(
-            (pkt.timestamp, pkt.length, pkt.syn, pkt.ack, pkt.rst, pkt.fin, pkt.dst_port)
+            (
+                pkt.timestamp,
+                pkt.length,
+                is_forward,
+                pkt.syn,
+                pkt.ack,
+                pkt.rst,
+                pkt.fin,
+                pkt.dst_port,
+            )
         )
         self.prune(pkt.timestamp)
 
@@ -68,20 +83,25 @@ class FlowAggregator:
         self.idle_timeout_sec = idle_timeout_sec
         self._flows: Dict[FiveTuple, _FlowState] = {}
 
+    def _resolve_flow(self, pkt: PacketEvent) -> Tuple[FiveTuple, bool]:
+        proto = pkt.protocol.upper()
+        forward: FiveTuple = (pkt.src_ip, pkt.dst_ip, pkt.src_port, pkt.dst_port, proto)
+        reverse: FiveTuple = (pkt.dst_ip, pkt.src_ip, pkt.dst_port, pkt.src_port, proto)
+
+        if forward in self._flows:
+            return forward, True
+        if reverse in self._flows:
+            return reverse, False
+        return forward, True
+
     def ingest(self, pkt: PacketEvent) -> FlowFeatures:
-        key: FiveTuple = (
-            pkt.src_ip,
-            pkt.dst_ip,
-            pkt.src_port,
-            pkt.dst_port,
-            pkt.protocol.upper(),
-        )
+        key, is_forward = self._resolve_flow(pkt)
         state = self._flows.get(key)
         if state is None:
             state = _FlowState(key, max_window=self.long_window_sec)
             self._flows[key] = state
 
-        state.add_event(pkt)
+        state.add_event(pkt, is_forward=is_forward)
         return self._compute_features(state, now=pkt.timestamp)
 
     def evict_idle(self, now: float) -> List[FiveTuple]:
@@ -100,14 +120,20 @@ class FlowAggregator:
 
         long_pkts = len(state.events)
         short_pkts = 0
-        total_bytes = 0
+        fwd_bytes = 0
+        rev_bytes = 0
         syn_c = ack_c = rst_c = fin_c = 0
         dst_ports = set()
+        timestamps: List[float] = []
 
-        for ts, length, syn, ack, rst, fin, dport in state.events:
+        for ts, length, is_fwd, syn, ack, rst, fin, dport in state.events:
+            timestamps.append(ts)
             if ts >= short_cutoff:
                 short_pkts += 1
-            total_bytes += length
+            if is_fwd:
+                fwd_bytes += length
+            else:
+                rev_bytes += length
             if syn:
                 syn_c += 1
             if ack:
@@ -118,6 +144,19 @@ class FlowAggregator:
                 fin_c += 1
             dst_ports.add(dport)
 
+        total_bytes = fwd_bytes + rev_bytes
+        byte_asymmetry = (
+            (fwd_bytes - rev_bytes) / total_bytes if total_bytes > 0 else 0.0
+        )
+
+        if len(timestamps) >= 2:
+            iats = [max(0.0, timestamps[i] - timestamps[i - 1]) for i in range(1, len(timestamps))]
+            mean_iat = sum(iats) / len(iats)
+            max_iat = max(iats)
+        else:
+            mean_iat = 0.0
+            max_iat = 0.0
+
         denom = float(long_pkts) if long_pkts > 0 else 1.0
         return FlowFeatures(
             flow_key=state.flow_key,
@@ -127,6 +166,11 @@ class FlowAggregator:
             short_pkt_rate=short_pkts / self.short_window_sec,
             long_pkt_rate=long_pkts / self.long_window_sec,
             total_bytes=total_bytes,
+            fwd_bytes=fwd_bytes,
+            rev_bytes=rev_bytes,
+            byte_asymmetry=round(byte_asymmetry, 4),
+            mean_iat=round(mean_iat, 4),
+            max_iat=round(max_iat, 4),
             syn_ratio=round(syn_c / denom, 4),
             ack_ratio=round(ack_c / denom, 4),
             rst_ratio=round(rst_c / denom, 4),
