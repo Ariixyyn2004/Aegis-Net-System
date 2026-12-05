@@ -16,8 +16,9 @@ def _make_flow_features(
     syn: bool = False,
     rst: bool = False,
     ack: bool = True,
+    short_window_sec: float = 10.0,
 ) -> FlowFeatures:
-    agg = FlowAggregator(short_window_sec=10.0, long_window_sec=60.0)
+    agg = FlowAggregator(short_window_sec=short_window_sec, long_window_sec=60.0)
     latest = None
     for i in range(packet_count):
         latest = agg.ingest(
@@ -75,16 +76,18 @@ def test_hybrid_scorer_fit_save_load_and_predict(tmp_path: Path):
         syn=False,
         rst=False,
         ack=True,
+        short_window_sec=10.0,
     )
     attack = _make_flow_features(
         src_ip="198.51.100.99",
         packet_count=30,
         start_ts=10.0,
-        interval=0.02,
+        interval=0.01,
         length=64,
         syn=True,
         rst=False,
         ack=False,
+        short_window_sec=1.0,
     )
 
     assert len(extract_feature_vector(benign)) == 6
