@@ -44,6 +44,7 @@ def render_dashboard(
     evicted_total: int,
     blocked_count: int,
     recent: Deque[PipelineCycleResult],
+    audit_path: Optional[str] = None,
 ) -> str:
     mode_badge = f"{AnsiStyle.CYAN}{mode_label}{AnsiStyle.RESET}"
     safety_badge = (
@@ -59,14 +60,21 @@ def render_dashboard(
         f"{AnsiStyle.BOLD}{AnsiStyle.CYAN}===================================================================={AnsiStyle.RESET}",
         (
             f"  Packets: {AnsiStyle.BOLD}{total_packets}{AnsiStyle.RESET}   "
-            f"Active Flows: {AnsiStyle.BOLD}{len(recent)}{AnsiStyle.RESET}   "
+            f"Recent: {AnsiStyle.BOLD}{len(recent)}{AnsiStyle.RESET}   "
             f"Blocked: {AnsiStyle.BOLD}{AnsiStyle.RED}{blocked_count}{AnsiStyle.RESET}   "
             f"Evicted: {AnsiStyle.BOLD}{evicted_total}{AnsiStyle.RESET}"
         ),
-        f"{AnsiStyle.DIM}--------------------------------------------------------------------{AnsiStyle.RESET}",
-        f"  {AnsiStyle.BOLD}{'VERDICT':<16} {'SCORE':<7} {'FLOW':<34} {'ACTION / DETAIL'}{AnsiStyle.RESET}",
-        f"{AnsiStyle.DIM}--------------------------------------------------------------------{AnsiStyle.RESET}",
     ]
+    if audit_path:
+        lines.append(f"  {AnsiStyle.DIM}Audit Log: {audit_path}{AnsiStyle.RESET}")
+
+    lines.extend(
+        [
+            f"{AnsiStyle.DIM}--------------------------------------------------------------------{AnsiStyle.RESET}",
+            f"  {AnsiStyle.BOLD}{'VERDICT':<16} {'SCORE':<7} {'FLOW':<34} {'ACTION / DETAIL'}{AnsiStyle.RESET}",
+            f"{AnsiStyle.DIM}--------------------------------------------------------------------{AnsiStyle.RESET}",
+        ]
+    )
 
     if not recent:
         lines.append(f"  {AnsiStyle.DIM}Waiting for packets... press Ctrl+C to stop.{AnsiStyle.RESET}")
@@ -98,7 +106,6 @@ def simulated_stream(interval_sec: float = 0.25) -> Iterator[PacketEvent]:
     step = 0
     while True:
         now = base_ts + step * interval_sec
-        # Benign HTTPS flow
         yield PacketEvent(
             timestamp=now,
             src_ip="192.168.1.25",
@@ -110,7 +117,6 @@ def simulated_stream(interval_sec: float = 0.25) -> Iterator[PacketEvent]:
             syn=(step % 5 == 0),
             ack=(step % 5 != 0),
         )
-        # Periodic SYN burst from a single source to trigger ALERT / BLOCK
         if (step % 18) >= 10:
             yield PacketEvent(
                 timestamp=now + 0.02,
@@ -126,24 +132,15 @@ def simulated_stream(interval_sec: float = 0.25) -> Iterator[PacketEvent]:
         time.sleep(interval_sec)
 
 
-def _parse_ethernet_ipv4(frame: bytes, ts: float) -> Optional[PacketEvent]:
-    if len(frame) < 34:
-        return None
-    eth_proto = struct.unpack("!H", frame[12:14])[0]
-    if eth_proto != 0x0800:  # IPv4 only for lightweight raw-socket inspection
-        return None
-
-    ip_hdr = frame[14:34]
-    ihl = (ip_hdr[0] & 0x0F) * 4
-    if ihl < 20 or len(frame) < 14 + ihl:
-        return None
-
-    total_len = struct.unpack("!H", ip_hdr[2:4])[0]
-    proto_num = ip_hdr[9]
-    src_ip = socket.inet_ntoa(ip_hdr[12:16])
-    dst_ip = socket.inet_ntoa(ip_hdr[16:20])
-    l4 = frame[14 + ihl :]
-
+def _parse_l4_payload(
+    l4: bytes,
+    ts: float,
+    src_ip: str,
+    dst_ip: str,
+    proto_num: int,
+    total_len: int,
+    icmp_label: str,
+) -> Optional[PacketEvent]:
     if proto_num == 6 and len(l4) >= 14:  # TCP
         src_port, dst_port, _, offset_flags = struct.unpack("!HHII", l4[:12])
         flags = offset_flags & 0x3F
@@ -171,6 +168,55 @@ def _parse_ethernet_ipv4(frame: bytes, ts: float) -> Optional[PacketEvent]:
             protocol="UDP",
             length=total_len,
         )
+    if len(l4) >= 2:  # ICMP / ICMPv6
+        icmp_type, icmp_code = l4[0], l4[1]
+        port_code = (icmp_type << 8) | icmp_code
+        return PacketEvent(
+            timestamp=ts,
+            src_ip=src_ip,
+            dst_ip=dst_ip,
+            src_port=icmp_type,
+            dst_port=port_code,
+            protocol=icmp_label,
+            length=total_len,
+        )
+    return None
+
+
+def _parse_ethernet_frame(frame: bytes, ts: float) -> Optional[PacketEvent]:
+    if len(frame) < 14:
+        return None
+    eth_proto = struct.unpack("!H", frame[12:14])[0]
+
+    # IPv4
+    if eth_proto == 0x0800 and len(frame) >= 34:
+        ip_hdr = frame[14:34]
+        ihl = (ip_hdr[0] & 0x0F) * 4
+        if ihl < 20 or len(frame) < 14 + ihl:
+            return None
+        total_len = struct.unpack("!H", ip_hdr[2:4])[0]
+        proto_num = ip_hdr[9]
+        src_ip = socket.inet_ntoa(ip_hdr[12:16])
+        dst_ip = socket.inet_ntoa(ip_hdr[16:20])
+        l4 = frame[14 + ihl :]
+        if proto_num in (1, 6, 17):
+            return _parse_l4_payload(l4, ts, src_ip, dst_ip, proto_num, total_len, "ICMP")
+        return None
+
+    # IPv6
+    if eth_proto == 0x86DD and len(frame) >= 54:
+        ipv6_hdr = frame[14:54]
+        payload_len = struct.unpack("!H", ipv6_hdr[4:6])[0]
+        next_hdr = ipv6_hdr[6]
+        src_ip = socket.inet_ntop(socket.AF_INET6, ipv6_hdr[8:24])
+        dst_ip = socket.inet_ntop(socket.AF_INET6, ipv6_hdr[24:40])
+        l4 = frame[54:]
+        if next_hdr in (6, 17, 58):
+            return _parse_l4_payload(
+                l4, ts, src_ip, dst_ip, next_hdr, 40 + payload_len, "ICMPv6"
+            )
+        return None
+
     return None
 
 
@@ -185,7 +231,7 @@ def live_interface_stream(interface: str) -> Iterator[PacketEvent]:
                 frame, _ = sock.recvfrom(65535)
             except socket.timeout:
                 continue
-            event = _parse_ethernet_ipv4(frame, time.time())
+            event = _parse_ethernet_frame(frame, time.time())
             if event is not None:
                 yield event
     finally:
@@ -217,12 +263,19 @@ def run_cli(argv: Optional[List[str]] = None) -> int:
         default=0,
         help="Stop automatically after N packets (0 = run until Ctrl+C)",
     )
+    parser.add_argument(
+        "--audit-log",
+        nargs="?",
+        const="logs/aegis_audit.jsonl",
+        default=None,
+        help="Write alert/block enforcement events to a JSONL log file (default path: logs/aegis_audit.jsonl)",
+    )
     args = parser.parse_args(argv)
 
     controller = AegisController(
         aggregator=FlowAggregator(short_window_sec=10.0, long_window_sec=60.0, idle_timeout_sec=120.0),
         scorer=ThreatScorer(high_short_rate=1.5, alert_threshold=0.4, block_threshold=0.75),
-        enforcer=FirewallEnforcer(dry_run=True),
+        enforcer=FirewallEnforcer(dry_run=True, log_path=args.audit_log, log_only_threats=True),
     )
 
     recent: Deque[PipelineCycleResult] = deque(maxlen=25)
@@ -238,7 +291,7 @@ def run_cli(argv: Optional[List[str]] = None) -> int:
 
     try:
         sys.stdout.write(
-            render_dashboard(mode_label, True, 0, 0, 0, recent) + "\n"
+            render_dashboard(mode_label, True, 0, 0, 0, recent, audit_path=args.audit_log) + "\n"
         )
         sys.stdout.flush()
 
@@ -256,6 +309,7 @@ def run_cli(argv: Optional[List[str]] = None) -> int:
                     evicted_total=evicted_total,
                     blocked_count=len(controller.enforcer.blocked_flows),
                     recent=recent,
+                    audit_path=args.audit_log,
                 )
                 + "\n"
             )

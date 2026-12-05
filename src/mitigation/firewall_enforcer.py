@@ -1,5 +1,8 @@
-from dataclasses import dataclass
-from typing import Dict, List, Tuple
+import json
+import time
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
 
 from src.ml.threat_scorer import ThreatAssessment
 
@@ -16,12 +19,22 @@ class EnforcementAction:
 
 
 class FirewallEnforcer:
-    """Dry-run firewall policy enforcer that tracks blocked flows without mutating live rules."""
+    """Dry-run firewall policy enforcer that tracks blocked flows and optional JSONL audit logs."""
 
-    def __init__(self, dry_run: bool = True) -> None:
+    def __init__(
+        self,
+        dry_run: bool = True,
+        log_path: Optional[str] = None,
+        log_only_threats: bool = True,
+    ) -> None:
         self.dry_run = dry_run
+        self.log_path = Path(log_path) if log_path else None
+        self.log_only_threats = log_only_threats
         self._blocked_flows: Dict[FiveTuple, EnforcementAction] = {}
         self._history: List[EnforcementAction] = []
+
+        if self.log_path is not None:
+            self.log_path.parent.mkdir(parents=True, exist_ok=True)
 
     @property
     def blocked_flows(self) -> Dict[FiveTuple, EnforcementAction]:
@@ -30,6 +43,18 @@ class FirewallEnforcer:
     @property
     def history(self) -> List[EnforcementAction]:
         return list(self._history)
+
+    def _write_audit_log(self, record: EnforcementAction) -> None:
+        if self.log_path is None:
+            return
+        if self.log_only_threats and record.action == "allow":
+            return
+
+        payload = asdict(record)
+        payload["flow_key"] = list(record.flow_key)
+        payload["recorded_at"] = time.time()
+        with self.log_path.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(payload) + "\n")
 
     def enforce(self, assessment: ThreatAssessment) -> EnforcementAction:
         src_ip, dst_ip, src_port, dst_port, proto = assessment.flow_key  # type: ignore[misc]
@@ -73,6 +98,7 @@ class FirewallEnforcer:
             )
 
         self._history.append(record)
+        self._write_audit_log(record)
         return record
 
     def release(self, flow_key: FiveTuple) -> bool:
