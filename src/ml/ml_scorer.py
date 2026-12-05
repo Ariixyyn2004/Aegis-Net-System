@@ -154,24 +154,25 @@ class HybridThreatScorer:
         base = self.heuristic_scorer.score(features)
         ml_prob = self.model.predict_proba(features)
 
-        blended = round(
-            min(1.0, (1.0 - self.ml_weight) * base.score + self.ml_weight * ml_prob),
-            4,
-        )
+        blended = (1.0 - self.ml_weight) * base.score + self.ml_weight * ml_prob
         reasons = list(base.reasons)
-        if ml_prob >= 0.65:
+        if ml_prob >= 0.85:
+            blended = max(blended, self.heuristic_scorer.alert_threshold)
+            reasons.append(f"ML anomaly probability elevated ({ml_prob:.2f})")
+        elif ml_prob >= 0.65:
             reasons.append(f"ML anomaly probability elevated ({ml_prob:.2f})")
 
-        if blended >= self.heuristic_scorer.block_threshold:
+        score = round(min(1.0, blended), 4)
+        if score >= self.heuristic_scorer.block_threshold:
             verdict = "block"
-        elif blended >= self.heuristic_scorer.alert_threshold:
+        elif score >= self.heuristic_scorer.alert_threshold:
             verdict = "alert"
         else:
             verdict = "allow"
 
         return ThreatAssessment(
             flow_key=base.flow_key,
-            score=blended,
+            score=score,
             verdict=verdict,
             reasons=reasons,
         )

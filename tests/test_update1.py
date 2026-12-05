@@ -8,6 +8,7 @@ from src.ml import HybridThreatScorer, LogisticFlowModel, ThreatAssessment, extr
 def _make_flow_features(
     src_ip: str = "10.0.0.5",
     dst_ip: str = "10.0.0.1",
+    src_port: int = 50000,
     dst_port: int = 80,
     packet_count: int = 3,
     start_ts: float = 10.0,
@@ -26,7 +27,7 @@ def _make_flow_features(
                 timestamp=start_ts + i * interval,
                 src_ip=src_ip,
                 dst_ip=dst_ip,
-                src_port=50000 + i,
+                src_port=src_port,
                 dst_port=dst_port,
                 protocol="TCP",
                 length=length,
@@ -69,6 +70,7 @@ def test_allowlist_and_block_ttl_expiry():
 def test_hybrid_scorer_fit_save_load_and_predict(tmp_path: Path):
     benign = _make_flow_features(
         src_ip="10.0.0.5",
+        src_port=50001,
         packet_count=4,
         start_ts=10.0,
         interval=0.5,
@@ -80,6 +82,7 @@ def test_hybrid_scorer_fit_save_load_and_predict(tmp_path: Path):
     )
     attack = _make_flow_features(
         src_ip="198.51.100.99",
+        src_port=50002,
         packet_count=30,
         start_ts=10.0,
         interval=0.01,
