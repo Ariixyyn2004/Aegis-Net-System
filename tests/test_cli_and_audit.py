@@ -51,7 +51,6 @@ def test_audit_log_writes_only_threats_when_configured(tmp_path: Path):
 
 
 def test_parse_ipv4_icmp_and_ipv6_tcp():
-    # Ethernet (14B) + IPv4 (20B, proto=1 ICMP) + ICMP echo request (4B)
     eth_dst = b"\xff\xff\xff\xff\xff\xff"
     eth_src = b"\x00\x11\x22\x33\x44\x55"
     ipv4_hdr = struct.pack(
@@ -68,18 +67,21 @@ def test_parse_ipv4_icmp_and_ipv6_tcp():
         socket.inet_aton("192.168.1.1"),
     )
     icmp_payload = struct.pack("!BBH", 8, 0, 0)
-    icmp_pkt = _parse_ethernet_frame(eth_dst + eth_src + struct.pack("!H", 0x0800) + ipv4_hdr + icmp_payload, 50.0)
+    icmp_pkt = _parse_ethernet_frame(
+        eth_dst + eth_src + struct.pack("!H", 0x0800) + ipv4_hdr + icmp_payload, 50.0
+    )
     assert icmp_pkt is not None
     assert icmp_pkt.protocol == "ICMP"
     assert icmp_pkt.src_ip == "192.168.1.5"
     assert icmp_pkt.dst_ip == "192.168.1.1"
 
-    # Ethernet (14B) + IPv6 (40B, next_hdr=6 TCP) + TCP header (20B)
     src_v6 = socket.inet_pton(socket.AF_INET6, "2001:db8::1")
     dst_v6 = socket.inet_pton(socket.AF_INET6, "2001:db8::2")
     ipv6_hdr = struct.pack("!IHBB16s16s", 6 << 28, 20, 6, 64, src_v6, dst_v6)
-    tcp_hdr = struct.pack("!HHIIHHHH", 54321, 443, 1, 0, 5 << 12, 0x02, 1024, 0)
-    v6_pkt = _parse_ethernet_frame(eth_dst + eth_src + struct.pack("!H", 0x86DD) + ipv6_hdr + tcp_hdr, 51.0)
+    tcp_hdr = struct.pack("!HHIIHHH", 54321, 443, 1, 0, (5 << 12) | 0x02, 1024, 0)
+    v6_pkt = _parse_ethernet_frame(
+        eth_dst + eth_src + struct.pack("!H", 0x86DD) + ipv6_hdr + tcp_hdr, 51.0
+    )
     assert v6_pkt is not None
     assert v6_pkt.protocol == "TCP"
     assert v6_pkt.syn is True
