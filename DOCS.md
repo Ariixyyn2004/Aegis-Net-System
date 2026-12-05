@@ -1,49 +1,20 @@
-# Aegis-Net-System — Build Documentation
+# Aegis-Net-System — Build & Troubleshooting Documentation
 
-## 1. System Overview
-`Aegis-Net-System` is a modular Linux Intrusion Detection and Prevention System (IDPS) prototype built on Kali Linux. It ingests packet streams, aggregates per-flow sliding-window features, scores threat risk, enforces dry-run firewall policies with optional JSONL audit logging, and renders a live ANSI terminal dashboard.
+## 1. Current System State (Post-Update 1)
+`Aegis-Net-System` (`Ariixyyn2004/Aegis-Net-System` on `main`) is a modular Linux IDPS built in pure Python with zero third-party dependencies.
 
-* **Repository:** `Ariixyyn2004/Aegis-Net-System` (`main` branch)
-* **Entrypoint:** `main.py` (`run_cli()` in `src/control/cli.py`)
-* **Default Safety Mode:** `dry_run=True` (previews firewall commands without modifying live kernel firewall rules)
+* **Ingestion (`src/ingestion/`):** `PacketEvent`, `FlowAggregator`, and `FlowFeatures` track per-5-tuple sliding-window metrics (`short_pkt_rate`, `long_pkt_count`, `syn_ratio`, `ack_ratio`, `rst_ratio`, `byte_asymmetry`, and inter-arrival timings) with idle flow eviction.
+* **ML & Heuristic Scoring (`src/ml/`):** `ThreatScorer` evaluates rule/rate thresholds (`"allow"`, `"alert"`, `"block"`), while `HybridThreatScorer` and `LogisticFlowModel` extract a 6-feature numeric vector (`extract_feature_vector`), train via gradient descent (`fit()`), save/load JSON weights (`save()` / `load()`), and blend ML probability with heuristic scores.
+* **Mitigation (`src/mitigation/`):** `FirewallEnforcer` supports `dry_run=True` preview mode and `dry_run=False` live `nftables` enforcement under table `inet aegis_net` / chain `input_guard`, with allowlist protection (`127.0.0.1`, `::1` by default), `block_ttl_sec` automatic expiration (`expire_blocks()`), `cleanup()`, and JSONL threat audit logging.
+* **Control & Tests (`src/control/`, `tests/`):** `AegisController` orchestrates packet processing cycles; `tests/` covers ingestion, scoring, mitigation, controller, CLI/audit logging, and Update 1 (`test_update1.py`).
 
 ---
 
-## 2. Repository Structure & Modules
+## 2. Errors Encountered & Fixes Applied
 
-| Path | Role | Key Classes / Functions |
+| Error / Symptom | Root Cause | How It Was Fixed |
 | :--- | :--- | :--- |
-| `src/ingestion/` | Packet representation and sliding-window flow feature aggregation | `PacketEvent`, `FlowAggregator`, `FlowFeatures` |
-| `src/ml/` | Heuristic threat scoring over flow features | `ThreatScorer`, `ThreatAssessment` |
-| `src/mitigation/` | Dry-run firewall policy enforcement, block tracking, and JSONL audit logging | `FirewallEnforcer`, `EnforcementAction` |
-| `src/control/` | Pipeline orchestration, live/simulated packet streams, and terminal dashboard | `AegisController`, `PipelineCycleResult`, `run_cli`, `render_dashboard` |
-| `main.py` | Root CLI runner | `run_cli` |
-| `tests/` | Unit tests for ingestion, scoring, mitigation, controller, CLI, and audit logging | `test_flow_aggregator.py`, `test_threat_scorer.py`, `test_firewall_enforcer.py`, `test_controller.py`, `test_cli_and_audit.py` |
-| `.gitignore` | Ignores `__pycache__/`, bytecode, virtualenvs, and `*.log` files | — |
-
----
-
-## 3. Pipeline Data Flow
-Each packet moves through four stages in `AegisController.process_packet(pkt)`:
-
-1. **Idle Eviction & Flow Aggregation (`src/ingestion/`):**
-   * Evicts inactive flows past `idle_timeout_sec` relative to `pkt.timestamp`.
-   * Updates short-window (`short_window_sec`) and long-window (`long_window_sec`) stats for the flow's 5-tuple (`src_ip`, `dst_ip`, `src_port`, `dst_port`, `protocol`).
-   * Produces `FlowFeatures` (packet rates, SYN/RST/ACK ratios, byte asymmetry, inter-arrival timing, and packet counts).
-2. **Heuristic Threat Scoring (`src/ml/`):**
-   * Evaluates `FlowFeatures` against thresholds (`high_short_rate`, `high_syn_ratio`, `high_rst_ratio`, `alert_threshold`, `block_threshold`).
-   * Produces a `ThreatAssessment` with a `score` (`0.0`–`1.0`), `verdict` (`"allow"`, `"alert"`, or `"block"`), and human-readable `reasons`.
-3. **Policy Enforcement & Audit Logging (`src/mitigation/`):**
-   * Maps the verdict to an `EnforcementAction` (`"allow"`, `"alert"`, or `"block"`), generating a command preview (such as an `nft` drop preview in dry-run mode) and updating active blocked flows/history.
-   * When `log_path` is provided, appends JSONL records (by default logging threats—`alert` and `block`—rather than `allow`).
-4. **Orchestration & Dashboard Output (`src/control/`):**
-   * `AegisController` returns `PipelineCycleResult(features, assessment, action, evicted_flows)`.
-   * `src/control/cli.py` feeds `simulated_stream` or `live_interface_stream` into `AegisController` and refreshes the ANSI terminal dashboard.
-
----
-
-## 4. CLI Usage & Modes
-
-### Simulated Live Dashboard (No Root Required)
-```bash
-PYTHONPATH=. python3 main.py
+| Terminal stuck at `heredoc>` prompt | `cat << 'EOF' > DOCS.md` did not reach a clean closing `EOF` line before subsequent input. | Pressed `Ctrl+C` to cancel the open heredoc and ran a clean `cat << 'EOF' > DOCS.md` block terminated by its own `EOF` line. |
+| `git status` showed tracked `.pyc` and untracked `logs/` | A cached `.pyc` file was previously tracked, and `.gitignore` matched `*.log` rather than the `logs/` directory. | Ran `git rm --cached` on the tracked `.pyc`, appended `logs/` to `.gitignore`, and committed/pushed. |
+| `TypeError: FlowFeatures.__init__() got an unexpected keyword argument` | `_make_features` in `tests/test_update1.py` passed non-existent keyword arguments (`short_window_sec`, `long_window_sec`, `short_byte_count`) directly to `FlowFeatures`. | Replaced manual `FlowFeatures(...)` construction in `_make_flow_features` with real `FlowAggregator.ingest(PacketEvent(...))` calls. |
+| `AssertionError: assert attack_assessment.verdict in ("alert", "block")` (`verdict='allow'`, `score=0.3928`) | Incremented `src_port=50000 + i` on every packet (splitting 30 packets into 30 separate 1-packet flows), and `0.6 * 0.0 + 0.4 * 0.9821 = 0.3928` sat just below the `0.4` alert threshold. | Kept `src_port` constant across the burst flow in the test, used `short_window_sec=1.0` to produce a true high packet rate, and ensured `HybridThreatScorer` raises high-confidence ML anomalies (`ml_prob >= 0.85`) to at least `alert_threshold`. |
