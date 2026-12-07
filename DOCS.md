@@ -1,21 +1,29 @@
-# Aegis-Net-System — Engineering, Fixes & Documentation
+# Aegis-Net-System — Complete Build, Verification & Engineering Guide
 
 ## Authors & Credits
-* **Primary Creator & Builder:** **Katlego Veronica Bosele** — led the architecture, hands-on coding, Linux/Python testing, debugging, and verification of `Aegis-Net-System`.
-* **AI Collaborator:** **Gemini** — collaborated on module design, test scaffolding, debugging guidance, and documentation formatting.
+* **Primary Creator & Builder:** **Katlego Veronica Bosele** — led the architecture, hands-on implementation, Linux/Python testing, debugging, and verification of `Aegis-Net-System`.
+* **AI Collaborator:** **Gemini** — collaborated on module design, test scaffolding, debugging workflows, and technical documentation.
 
 ---
 
-## 1. System Overview
-`Aegis-Net-System` (`Ariixyyn2004/Aegis-Net-System` on `main`) is a modular Linux Intrusion Detection and Prevention System (IDPS) written in pure Python without external runtime dependencies.
+## 1. System Overview & Architecture
+`Aegis-Net-System` (`Ariixyyn2004/Aegis-Net-System` on `main`) is a modular Linux Intrusion Detection and Prevention System (IDPS) written in pure Python with zero external runtime dependencies.
 
-* **Safe-by-Default Guardrails:** Starts in dry-run mode (`dry_run=True`) unless `--enforce-live` is passed, protects allowlisted IPs (`127.0.0.1`, `::1` by default), expires blocks automatically after `--block-ttl` seconds (`expire_blocks()`), and cleans up live `nftables` rules on exit (`cleanup()`).
-* **Modules:**
-  * `src/ingestion/`: `PacketEvent`, `FlowAggregator`, and `FlowFeatures` (sliding short/long windows, TCP flag ratios, byte asymmetry, inter-arrival timing, and idle flow eviction).
+* **Safe-by-Default Guardrails:** Runs in dry-run preview mode (`dry_run=True`) unless `--enforce-live` is passed, protects allowlisted IPs (`127.0.0.1`, `::1` by default), expires blocks automatically after `--block-ttl` seconds (`expire_blocks()`), and cleans up live `nftables` rules on exit (`cleanup()`).
+* **Core Modules & Scripts:**
+  * `src/ingestion/`: `PacketEvent`, `FlowAggregator`, and `FlowFeatures` (5-tuple sliding short/long windows, TCP flag ratios, byte asymmetry, inter-arrival timing, and idle flow eviction).
   * `src/ml/`: `ThreatScorer`, `HybridThreatScorer`, and `LogisticFlowModel` (6-feature extraction, gradient-descent `fit()`, JSON `save()`/`load()`, and blended heuristic + ML scoring).
-  * `src/mitigation/`: `FirewallEnforcer` (`nftables` table `inet aegis_net` / chain `input_guard`, allowlisting, block TTL expiration, `cleanup()`, and JSONL threat audit logging).
-  * `src/control/`: `AegisController`, `PipelineCycleResult`, and `run_cli()` (`--live`, `-i`, `--interval`, `--max-packets`, `--audit-log`, `--enforce-live`, `--ml-model`, `--block-ttl`).
-  * `tests/`: Verification suite covering ingestion, scoring, enforcement, controller cycles, CLI/audit logging, Update 1 (`test_update1.py`), and Update 2 (`test_update2.py`).
+  * `src/mitigation/`: `FirewallEnforcer` (`nftables` table `inet aegis_net` / chain `input_guard`, allowlisting, block TTL expiry, `cleanup()`, and JSONL threat audit logging).
+  * `src/control/`: `AegisConfig`, `AegisController`, `PipelineCycleResult`, and `run_cli()` (`--config`, `--live`, `-i`, `--interval`, `--max-packets`, `--audit-log`, `--enforce-live`, `--ml-model`, `--block-ttl`).
+  * `scripts/train_model.py`: Trains `LogisticFlowModel` on labeled benign and bursty SYN/port-probe flow samples and exports weights to `models/aegis_model.json`.
+  * `tests/`: Verification suite covering ingestion, scoring, enforcement, controller cycles, CLI/audit logging, Update 1, Update 2, and Update 3 (`test_update3.py`).
+
+### Architecture Diagram (`draw.io`) & Spec (`aegisnet_spec.tex`) Alignment
+Keep your six `draw.io` architecture diagrams and `aegisnet_spec.tex` aligned with the current pipeline:
+1. **Config & CLI Entry (`main.py` / `src/control/cli.py` / `src/control/config.py`)** feeds `AegisConfig` into `FlowAggregator`, `HybridThreatScorer`, and `FirewallEnforcer`.
+2. **Ingestion (`FlowAggregator`)** outputs `FlowFeatures` and `evicted_flows`.
+3. **Hybrid Scoring (`HybridThreatScorer`)** blends `ThreatScorer` heuristics with `LogisticFlowModel` probability into `ThreatAssessment`.
+4. **Mitigation (`FirewallEnforcer`)** runs `expire_blocks(now=pkt.timestamp)` per cycle, enforces allowlists + block TTLs against `inet aegis_net` (`input_guard`), writes JSONL threat logs, and runs `cleanup()` on `--enforce-live` exit.
 
 ---
 
@@ -23,52 +31,37 @@
 
 | Language / Tool | Where Used | Why It Was Chosen |
 | :--- | :--- | :--- |
-| **Python 3** | Ingestion, ML scoring, firewall orchestration, CLI, tests | Clean object-oriented structure and standard-library modules (`socket`, `struct`, `json`, `argparse`, `time`, `collections`) with zero third-party dependency overhead. |
+| **Python 3** | Pipeline, model trainer, CLI, tests | Fast iteration, clean OOP structure, and standard-library modules (`socket`, `struct`, `json`, `argparse`, `time`, `collections`) with zero third-party runtime dependencies. |
 | **nftables (`nft`)** | Live host packet mitigation (`inet aegis_net`) | Modern Linux kernel packet filtering supporting unified IPv4/IPv6 (`inet`) tables, chains, and clean teardown. |
-| **Bash / Shell** | CLI execution, test runner, Git & filesystem workflows | Direct control over `PYTHONPATH=.`, root/privilege checks (`sudo`), and repeatable command-line verification. |
-| **JSON / JSONL** | Saved `LogisticFlowModel` weights and threat audit logs | Portable, readable structured formats that avoid unsafe binary deserialization such as `pickle`. |
+| **Bash / Shell** | CLI execution, test runner, Git workflows | Direct control over `PYTHONPATH=.`, root/privilege checks (`sudo`), and repeatable command-line verification. |
+| **JSON / JSONL** | Config files, saved ML models, audit logs | Human-readable, portable structured formats that avoid unsafe binary deserialization such as `pickle`. |
 
 ---
 
 ## 3. What I Learned Building This Project
-* **Flow Context Beats Single-Packet Inspection:** Sliding short/long windows, SYN/ACK/RST ratios, and inter-arrival times expose bursty or anomalous behavior far better than isolated packets.
-* **Hybrid Scoring Balances Transparency and Adaptation:** Heuristic rules give clear, predictable thresholds, while a compact logistic regression model (`LogisticFlowModel`) adds learned probability scoring without heavy frameworks.
-* **Defensive Automation Requires Strict Guardrails:** Live firewall changes need dry-run defaults, allowlists, block TTLs so blocks auto-expire, and guaranteed cleanup when exiting.
-* **Root-Cause Debugging Prevents False Conclusions:** Fixing test setup bugs (like changing source ports per packet or missing model files) and threshold edge cases taught me to verify assumptions before changing production logic.
+* **Stateful Flow Telemetry Beats Single-Packet Inspection:** Sliding windows, SYN/ACK/RST ratios, and inter-arrival times expose bursty and anomalous behavior far better than single packets.
+* **Hybrid Scoring Balances Transparency and Adaptation:** Heuristic rules provide clear guardrails, while a compact logistic regression model adds learned probability scoring without heavy ML dependencies.
+* **Defensive Automation Needs Guardrails:** Live firewall changes need dry-run defaults, allowlists, block TTLs so blocks auto-expire, and guaranteed cleanup on exit.
+* **Root-Cause Debugging Prevents False Conclusions:** Fixing test setup bugs (changing source ports per packet, missing model files) and threshold edges reinforced deterministic testing and clear logs.
 
 ---
 
 ## 4. All Problems Found & How We Fixed Them
 
-### Problem 1: `TypeError: FlowFeatures.__init__() got an unexpected keyword argument` in Update 1 Tests
-* **What Happened:** Constructing `FlowFeatures` directly in a test helper with extra keyword arguments (`short_window_sec`, `long_window_sec`, `short_byte_count`) failed with `TypeError`.
-* **How We Fixed It:** Built `FlowFeatures` through the real `FlowAggregator.ingest(PacketEvent(...))` pipeline instead of manually instantiating internal feature dataclasses with mismatched arguments.
-
-### Problem 2: Burst Attack Test Flow Split Across Changing Source Ports & Borderline Score (`0.3928` vs `0.4`)
-* **What Happened:** An attack simulation test incremented `src_port=50000 + i` on every packet, turning one burst into many separate 1-packet flows; additionally, a blended score of `0.3928` sat just under the `0.4` alert threshold.
-* **How We Fixed It:** Kept `src_port` constant for the attack flow in the test, used an appropriate short window (`short_window_sec=1.0`) to capture high packet rate accurately, and ensured high-confidence anomaly scores meet the expected verdict thresholds cleanly.
-
-### Problem 3: Tracked `__pycache__/*.pyc` and Unignored `logs/` / `models/` in `git status`
-* **What Happened:** `git status` reported a modified compiled cache file (`src/ml/__pycache__/__init__.cpython-313.pyc`) and runtime directories (`logs/`, `models/`).
-* **How We Fixed It:** Removed cached `.pyc` files from Git tracking with `git rm --cached`, added `logs/`, `models/`, and `__pycache__/` rules to `.gitignore`, and committed/pushed the clean repository state.
-
-### Problem 4: Open `heredoc>` Prompt When Writing `DOCS.md`
-* **What Happened:** A `cat << 'EOF' > DOCS.md` command stayed open at the `heredoc>` prompt when not cleanly terminated before later input.
-* **How We Fixed It:** Cancelled the open prompt with `Ctrl+C` and wrote `DOCS.md` using a self-contained heredoc ending with its own `EOF` line.
-
-### Problem 5: `FileNotFoundError: [Errno 2] No such file or directory: 'path/to/model.json'` When Running `--ml-model`
-* **What Happened:** Passing the placeholder path `path/to/model.json` to `main.py --ml-model ...` caused `LogisticFlowModel.load()` to raise `FileNotFoundError` because no file existed at that path.
-* **How We Fixed It:** Generated a real saved model JSON file (`models/aegis_model.json`) using `LogisticFlowModel.default_model().save('models/aegis_model.json')` (or ran without `--ml-model` to use the built-in default model) and updated `DOCS.md` to use a real file path.
-
-### Problem 6: CLI Missing Live Enforcement, Model Path, Block TTL & Lifecycle Cleanup Prior to Update 2
-* **What Happened:** `src/control/cli.py` initially ran only with dry-run defaults, `ThreatScorer` heuristics alone, no `--enforce-live`, `--ml-model`, or `--block-ttl` flags, no per-packet block TTL expiry check, and no `finally` cleanup on exit.
-* **How We Fixed It:** Added `--enforce-live`, `--ml-model`, and `--block-ttl` to `run_cli()`, wired `HybridThreatScorer` with `LogisticFlowModel` (`load()` or `default_model()`), called `enforcer.expire_blocks(now=pkt.timestamp)` during packet processing, added `enforcer.cleanup()` in a `finally` block when `--enforce-live` is active, and added `tests/test_update2.py`.
+| Issue Encountered | Root Cause | Resolution |
+| :--- | :--- | :--- |
+| `TypeError: FlowFeatures.__init__() got an unexpected keyword argument` | Test helper passed non-existent keyword arguments directly to `FlowFeatures`. | Built `FlowFeatures` through `FlowAggregator.ingest(PacketEvent(...))`. |
+| Burst attack test flow split across changing source ports & borderline score (`0.3928` vs `0.4`) | Test incremented `src_port=50000 + i` per packet and a blended score of `0.3928` sat just below `0.4`. | Kept `src_port` constant for burst flows in tests and ensured anomaly scores/thresholds match cleanly. |
+| Tracked `__pycache__/*.pyc` and unignored `logs/` / `models/` in `git status` | `.pyc` was previously tracked in Git, and runtime folders were not ignored. | Removed cached `.pyc` files with `git rm --cached` and added `logs/`, `models/`, and `__pycache__/` to `.gitignore`. |
+| Open `heredoc>` prompt when writing `DOCS.md` | A heredoc lacked a standalone `EOF` terminator before subsequent input. | Cancelled with `Ctrl+C` and wrote `DOCS.md` with a clean closing `EOF` line. |
+| `FileNotFoundError: [Errno 2] No such file or directory: 'path/to/model.json'` | Passed a non-existent placeholder path to `--ml-model`. | Created `scripts/train_model.py` to generate real saved model JSON files (`models/aegis_model.json`) or ran without `--ml-model`. |
+| `zsh: no such file or directory: your_interface` | Left `<your_interface>` placeholder in the command where `zsh` treated `<...>` as redirection. | Checked the real interface name with `ip -br a` and passed the actual interface name to `-i`. |
 
 ---
 
-## 5. Running & Verifying Aegis-Net-System
+## 5. Running & Stress-Testing Aegis-Net-System
 
-### Run All Tests
+### Run All Tests (Including Update 3 Stress & TTL Tests)
 ```bash
 cd ~/Aegis-Net-System
 PYTHONPATH=. python3 - << 'EOF'
@@ -82,6 +75,7 @@ import tests.test_controller as t4
 import tests.test_cli_and_audit as t5
 import tests.test_update1 as t6
 import tests.test_update2 as t7
+import tests.test_update3 as t8
 
 t1.test_single_packet_and_syn_ratio()
 t1.test_window_pruning_and_idle_eviction()
@@ -96,9 +90,13 @@ with tempfile.TemporaryDirectory() as tmp:
     t5.test_audit_log_writes_only_threats_when_configured(tmp_path)
     t6.test_hybrid_scorer_fit_save_load_and_predict(tmp_path)
     t7.test_cli_ml_model_block_ttl_and_audit_log(tmp_path)
+    t8.test_config_loading_and_cli_override(tmp_path)
 
 t5.test_parse_ipv4_icmp_and_ipv6_tcp()
 t5.test_render_dashboard_empty_state()
 t6.test_allowlist_and_block_ttl_expiry()
+t8.test_syn_burst_and_port_scan_detection()
+t8.test_allowlist_protection_and_ttl_expiry_cycle()
+t8.test_dashboard_renders_threat_and_offender_metrics()
 
-print("ALL AEGIS-NET-SYSTEM TESTS PASSED")
+print("ALL AEGIS-NET-SYSTEM TESTS (INCLUDING UPDATE 3) PASSED")

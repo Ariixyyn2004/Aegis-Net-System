@@ -3,9 +3,10 @@ import socket
 import struct
 import sys
 import time
-from collections import deque
+from collections import Counter, deque
 from typing import Deque, Iterator, List, Optional
 
+from src.control.config import AegisConfig
 from src.control.controller import AegisController, PipelineCycleResult
 from src.ingestion import FlowAggregator, PacketEvent
 from src.mitigation import FirewallEnforcer
@@ -45,6 +46,9 @@ def render_dashboard(
     blocked_count: int,
     recent: Deque[PipelineCycleResult],
     audit_path: Optional[str] = None,
+    alert_total: int = 0,
+    block_total: int = 0,
+    top_offender: Optional[str] = None,
 ) -> str:
     mode_badge = f"{AnsiStyle.CYAN}{mode_label}{AnsiStyle.RESET}"
     safety_badge = (
@@ -60,11 +64,14 @@ def render_dashboard(
         f"{AnsiStyle.BOLD}{AnsiStyle.CYAN}===================================================================={AnsiStyle.RESET}",
         (
             f"  Packets: {AnsiStyle.BOLD}{total_packets}{AnsiStyle.RESET}   "
-            f"Recent: {AnsiStyle.BOLD}{len(recent)}{AnsiStyle.RESET}   "
-            f"Blocked: {AnsiStyle.BOLD}{AnsiStyle.RED}{blocked_count}{AnsiStyle.RESET}   "
+            f"Alerts: {AnsiStyle.BOLD}{AnsiStyle.YELLOW}{alert_total}{AnsiStyle.RESET}   "
+            f"Blocks: {AnsiStyle.BOLD}{AnsiStyle.RED}{block_total}{AnsiStyle.RESET}   "
+            f"Active Blocks: {AnsiStyle.BOLD}{blocked_count}{AnsiStyle.RESET}   "
             f"Evicted: {AnsiStyle.BOLD}{evicted_total}{AnsiStyle.RESET}"
         ),
     ]
+    if top_offender:
+        lines.append(f"  {AnsiStyle.DIM}Top Offender: {top_offender}{AnsiStyle.RESET}")
     if audit_path:
         lines.append(f"  {AnsiStyle.DIM}Audit Log: {audit_path}{AnsiStyle.RESET}")
 
@@ -238,18 +245,32 @@ def live_interface_stream(interface: str) -> Iterator[PacketEvent]:
         sock.close()
 
 
-def _build_scorer(ml_model_path: Optional[str]) -> HybridThreatScorer:
-    base_scorer = ThreatScorer(high_short_rate=1.5, alert_threshold=0.4, block_threshold=0.75)
+def _build_scorer(ml_model_path: Optional[str], cfg: AegisConfig) -> HybridThreatScorer:
+    base_scorer = ThreatScorer(
+        high_short_rate=cfg.high_short_rate,
+        alert_threshold=cfg.alert_threshold,
+        block_threshold=cfg.block_threshold,
+    )
     model = (
         LogisticFlowModel.load(ml_model_path)
         if ml_model_path
         else LogisticFlowModel.default_model()
     )
-    return HybridThreatScorer(heuristic_scorer=base_scorer, model=model, ml_weight=0.35)
+    return HybridThreatScorer(
+        heuristic_scorer=base_scorer,
+        model=model,
+        ml_weight=cfg.ml_weight,
+    )
 
 
 def run_cli(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Aegis-Net-System Live Monitor")
+    parser.add_argument(
+        "--config",
+        type=str,
+        default=None,
+        help="Optional path to a JSON configuration file",
+    )
     parser.add_argument(
         "--live",
         action="store_true",
@@ -294,28 +315,39 @@ def run_cli(argv: Optional[List[str]] = None) -> int:
     parser.add_argument(
         "--block-ttl",
         type=float,
-        default=60.0,
-        help="Automatic block duration in seconds before expiry (default: 60.0)",
+        default=None,
+        help="Automatic block duration in seconds before expiry (defaults to config/60.0s)",
     )
     args = parser.parse_args(argv)
 
+    cfg = AegisConfig.from_json(args.config) if args.config else AegisConfig()
+    effective_ttl = args.block_ttl if args.block_ttl is not None else cfg.block_ttl_sec
+
     dry_run = not args.enforce_live
-    scorer = _build_scorer(args.ml_model)
+    scorer = _build_scorer(args.ml_model, cfg)
     enforcer = FirewallEnforcer(
         dry_run=dry_run,
         log_path=args.audit_log,
         log_only_threats=True,
-        block_ttl_sec=args.block_ttl,
+        block_ttl_sec=effective_ttl,
+        allowlist=cfg.allowlist,
     )
     controller = AegisController(
-        aggregator=FlowAggregator(short_window_sec=10.0, long_window_sec=60.0, idle_timeout_sec=120.0),
+        aggregator=FlowAggregator(
+            short_window_sec=cfg.short_window_sec,
+            long_window_sec=cfg.long_window_sec,
+            idle_timeout_sec=cfg.idle_timeout_sec,
+        ),
         scorer=scorer,
         enforcer=enforcer,
     )
 
     recent: Deque[PipelineCycleResult] = deque(maxlen=25)
+    offender_counts: Counter[str] = Counter()
     total_packets = 0
     evicted_total = 0
+    alert_total = 0
+    block_total = 0
 
     if args.live:
         mode_label = f"LIVE ({args.interface})"
@@ -336,7 +368,18 @@ def run_cli(argv: Optional[List[str]] = None) -> int:
             result = controller.process_packet(pkt)
             total_packets += 1
             evicted_total += len(result.evicted_flows)
+            if result.assessment.verdict == "alert":
+                alert_total += 1
+                offender_counts[pkt.src_ip] += 1
+            elif result.assessment.verdict == "block":
+                block_total += 1
+                offender_counts[pkt.src_ip] += 1
             recent.append(result)
+
+            top_offender = None
+            if offender_counts:
+                ip, cnt = offender_counts.most_common(1)[0]
+                top_offender = f"{ip} ({cnt} threat events)"
 
             sys.stdout.write(
                 render_dashboard(
@@ -347,6 +390,9 @@ def run_cli(argv: Optional[List[str]] = None) -> int:
                     blocked_count=len(controller.enforcer.blocked_flows),
                     recent=recent,
                     audit_path=args.audit_log,
+                    alert_total=alert_total,
+                    block_total=block_total,
+                    top_offender=top_offender,
                 )
                 + "\n"
             )
