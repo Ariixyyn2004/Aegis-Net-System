@@ -1,6 +1,6 @@
 # A E G I S N E T  S Y S T E M
 
-**Aegis-Net-System** is a modular, zero-dependency Linux Intrusion Detection and Prevention System (IDPS) built in Python. It captures live or simulated network packets, tracks stateful 5-tuple flow telemetry across sliding time windows, scores anomalies using a hybrid heuristic and logistic regression engine, and enforces automated host mitigation via Linux `nftables` with built-in safety guardrails.
+**AegisNet System** is a modular, zero-dependency Linux Intrusion Detection and Prevention System (IDPS) built in Python. It captures live or simulated network packets, tracks stateful 5-tuple flow telemetry across sliding time windows, scores anomalies using a hybrid heuristic and logistic regression engine, and enforces automated host mitigation via Linux `nftables` with built-in safety guardrails.
 
 ---
 
