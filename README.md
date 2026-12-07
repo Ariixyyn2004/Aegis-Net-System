@@ -34,7 +34,7 @@
       (CLI, JSON config, live HUD)      - Live metrics: packets, alerts, blocks,
                                           active blocks, evicted flows, top offender
 
-W H A T   I T   D O E S
+[200~W H A T   I T   D O E S
 C O R E   F U N C T I O N A L I T Y
 
     Continuous Flow Monitoring: Observes incoming network traffic across short and long time windows to catch sudden spikes, SYN bursts, and scanning patterns that isolated single-packet checks miss.
@@ -64,22 +64,17 @@ S U P P O R T E D   P L A T F O R M S
     Networking Modes: Simulated traffic mode on standard user permissions, and live raw-socket packet capture / nftables enforcement on Linux with root or CAP_NET_RAW / firewall privileges.
 
 I N S T A L L A T I O N   A N D   S E T U P
-1. Clone the Repository
-Bash
-
+1. Clone the Repository~
 git clone [https://github.com/Ariixyyn2004/Aegis-Net-System.git](https://github.com/Ariixyyn2004/Aegis-Net-System.git)
 cd Aegis-Net-System
 
 2. Verify Environment & Train the ML Model
-Bash
-
 python3 --version
 nft --version
 ip -br a
 PYTHONPATH=. python3 scripts/train_model.py --output models/aegis_model.json
 
 P R O J E C T   S T R U C T U R E
-Plaintext
 
 Aegis-Net-System/
 |-- main.py                         # CLI entrypoint
@@ -107,7 +102,6 @@ K E Y   S E R V I C E S   E X P L A I N E D
 
 G E T T I N G   S T A R T E D   G U I D E
 1. Run a Safe Dry-Run Simulation with Audit Logging
-Bash
 
 PYTHONPATH=. python3 main.py \
   --config config/aegis_config.json \
@@ -115,16 +109,11 @@ PYTHONPATH=. python3 main.py \
   --interval 0.1 \
   --max-packets 30 \
   --audit-log logs/aegis_audit.jsonl
-
 2. Run Live Interface Monitoring & Enforcement
 
 Replace wlan0 with your active interface name from ip -br a:
-Bash
-
 sudo PYTHONPATH=. python3 main.py --live -i wlan0 --enforce-live --block-ttl 60.0 --audit-log logs/aegis_audit.jsonl
-
 3. Run the Verification Test Suite
-Bash
 
 PYTHONPATH=. python3 - << 'PYEOF'
 import tempfile
@@ -164,6 +153,43 @@ t8.test_dashboard_renders_threat_and_offender_metrics()
 print("ALL TESTS PASSED CLEANLY")
 PYEOF
 
+[200~PYTHONPATH=. python3 - << 'PYEOF'
+import tempfile
+from pathlib import Path
+
+import tests.test_flow_aggregator as t1
+import tests.test_threat_scorer as t2
+import tests.test_firewall_enforcer as t3
+import tests.test_controller as t4
+import tests.test_cli_and_audit as t5
+import tests.test_update1 as t6
+import tests.test_update2 as t7
+import tests.test_update3 as t8
+
+t1.test_single_packet_and_syn_ratio()
+t1.test_window_pruning_and_idle_eviction()
+t1.test_bidirectional_asymmetry_and_iat()
+t2.test_benign_flow_allowed()
+t2.test_syn_flood_burst_flagged_or_blocked()
+t3.test_dry_run_allow_and_block_lifecycle()
+t4.test_controller_end_to_end_cycle()
+
+with tempfile.TemporaryDirectory() as tmp:
+    tmp_path = Path(tmp)
+    t5.test_audit_log_writes_only_threats_when_configured(tmp_path)
+    t6.test_hybrid_scorer_fit_save_load_and_predict(tmp_path)
+    t7.test_cli_ml_model_block_ttl_and_audit_log(tmp_path)
+    t8.test_config_loading_and_cli_override(tmp_path)
+
+t5.test_parse_ipv4_icmp_and_ipv6_tcp()
+t5.test_render_dashboard_empty_state()
+t6.test_allowlist_and_block_ttl_expiry()
+t8.test_syn_burst_and_port_scan_detection()
+t8.test_allowlist_protection_and_ttl_expiry_cycle()
+t8.test_dashboard_renders_threat_and_offender_metrics()
+
+print("ALL TESTS PASSED CLEANLY")
+cd ~/Aegis-Net-System && grep -n "^## " README.md && git status && git add README.md && (git diff --cached --quiet || git commit -m "Update README.md with full sections and spacing") && git push && git status
 A D M I N   F E A T U R E S
 
     JSON Configuration Profiles: Tune window lengths, rate thresholds, ML blending weight, block TTLs, and allowlists via config/aegis_config.json and --config.
