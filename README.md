@@ -43,14 +43,15 @@ Aegis-Net-System is a modular, zero-dependency Linux Intrusion Detection and Pre
 |    - Live ANSI terminal HUD: packets, alerts, blocks, active blocks,    |
 |      evicted flows, and top offending source IP                         |
 +-------------------------------------------------------------------------+
-
-What Aegis-Net-System Does
+```
+---
+##What Aegis-Net-System Does
 
 Aegis-Net-System is a complete host-level network defense pipeline that watches traffic over time rather than judging single packets in isolation. It serves as an observable detection and response engine for Linux hosts, offering:
 Core Functionality
 
 Flow Telemetry and Burst Detection
-
+  
     Sliding Window Tracking - Monitors short and long time windows per 5-tuple flow to catch sudden spikes, SYN bursts, and scanning behavior
 
     Hybrid Threat Verdicts - Combines rule thresholds with a logistic regression score to return allow, alert, or block decisions with clear reasons
@@ -69,20 +70,4 @@ Technical Functionality
 
     Control Loop & Dashboard (src/control/) - Loads JSON configuration, applies CLI overrides, runs bounded or continuous packet loops, and renders the live ANSI terminal HUD
 
-Supported Platforms
 
-    Linux (Kali Linux & Standard Distros) - Primary target platform with Python 3 and nftables support
-
-    Python 3.x Standard Library - Zero external runtime dependencies required
-
-    Simulated & Live Modes - Run simulated traffic under normal user privileges, or enable live capture and nftables enforcement with root or appropriate network/firewall privileges
-
-Prerequisites
-
-Before getting started with Aegis-Net-System, ensure you have:
-
-    Python 3.x - Required to run the ingestion, scoring, control, and test modules
-
-    nftables (nft) - Required on Linux when managing inet aegis_net firewall rules
-
-    Network Interface Privileges - Root or network/firewall capabilities when running live packet capture and live enforcement
