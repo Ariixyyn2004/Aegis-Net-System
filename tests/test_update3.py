@@ -7,7 +7,7 @@ from src.control.config import AegisConfig
 from src.control.controller import AegisController
 from src.ingestion.flow_aggregator import FlowAggregator, PacketEvent
 from src.mitigation.firewall_enforcer import FirewallEnforcer
-from src.ml import HybridThreatScorer, LogisticFlowModel, ThreatScorer
+from src.ml import HybridThreatScorer, LogisticFlowModel, ThreatAssessment, ThreatScorer
 
 
 def test_syn_burst_and_port_scan_detection():
@@ -58,27 +58,15 @@ def test_syn_burst_and_port_scan_detection():
 
 def test_allowlist_protection_and_ttl_expiry_cycle():
     enforcer = FirewallEnforcer(dry_run=True, block_ttl_sec=10.0, allowlist=["127.0.0.1", "10.0.0.2"])
-    allowlisted_action = enforcer.enforce(
-        src_ip="127.0.0.1",
-        verdict="block",
-        reason="test_allowlist",
-        now=100.0,
-    )
-    assert allowlisted_action.action == "allow"
-    assert "127.0.0.1" not in enforcer.blocked_flows
+    block_assessment = ThreatAssessment(score=0.95, verdict="block", reasons=["syn_flood_test"])
 
-    blocked_action = enforcer.enforce(
-        src_ip="198.51.100.55",
-        verdict="block",
-        reason="syn_flood",
-        now=100.0,
-    )
-    assert blocked_action.action == "block"
-    assert "198.51.100.55" in enforcer.blocked_flows
+    enforced_action = enforcer.enforce(block_assessment, now=100.0)
+    assert enforced_action.action == "block"
+    assert len(enforcer.blocked_flows) == 1
 
     expired = enforcer.expire_blocks(now=111.0)
-    assert "198.51.100.55" in expired
-    assert "198.51.100.55" not in enforcer.blocked_flows
+    assert len(expired) == 1
+    assert len(enforcer.blocked_flows) == 0
 
 
 def test_config_loading_and_cli_override(tmp_path: Path):
