@@ -9,7 +9,7 @@ from typing import Deque, Iterator, List, Optional
 from src.control.controller import AegisController, PipelineCycleResult
 from src.ingestion import FlowAggregator, PacketEvent
 from src.mitigation import FirewallEnforcer
-from src.ml import ThreatScorer
+from src.ml import HybridThreatScorer, LogisticFlowModel, ThreatScorer
 
 
 class AnsiStyle:
@@ -238,6 +238,16 @@ def live_interface_stream(interface: str) -> Iterator[PacketEvent]:
         sock.close()
 
 
+def _build_scorer(ml_model_path: Optional[str]) -> HybridThreatScorer:
+    base_scorer = ThreatScorer(high_short_rate=1.5, alert_threshold=0.4, block_threshold=0.75)
+    model = (
+        LogisticFlowModel.load(ml_model_path)
+        if ml_model_path
+        else LogisticFlowModel.default_model()
+    )
+    return HybridThreatScorer(heuristic_scorer=base_scorer, model=model, ml_weight=0.35)
+
+
 def run_cli(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Aegis-Net-System Live Monitor")
     parser.add_argument(
@@ -270,12 +280,37 @@ def run_cli(argv: Optional[List[str]] = None) -> int:
         default=None,
         help="Write alert/block enforcement events to a JSONL log file (default path: logs/aegis_audit.jsonl)",
     )
+    parser.add_argument(
+        "--enforce-live",
+        action="store_true",
+        help="Apply live nftables blocks instead of running in dry-run preview mode",
+    )
+    parser.add_argument(
+        "--ml-model",
+        type=str,
+        default=None,
+        help="Path to a saved LogisticFlowModel JSON file (defaults to built-in model)",
+    )
+    parser.add_argument(
+        "--block-ttl",
+        type=float,
+        default=60.0,
+        help="Automatic block duration in seconds before expiry (default: 60.0)",
+    )
     args = parser.parse_args(argv)
 
+    dry_run = not args.enforce_live
+    scorer = _build_scorer(args.ml_model)
+    enforcer = FirewallEnforcer(
+        dry_run=dry_run,
+        log_path=args.audit_log,
+        log_only_threats=True,
+        block_ttl_sec=args.block_ttl,
+    )
     controller = AegisController(
         aggregator=FlowAggregator(short_window_sec=10.0, long_window_sec=60.0, idle_timeout_sec=120.0),
-        scorer=ThreatScorer(high_short_rate=1.5, alert_threshold=0.4, block_threshold=0.75),
-        enforcer=FirewallEnforcer(dry_run=True, log_path=args.audit_log, log_only_threats=True),
+        scorer=scorer,
+        enforcer=enforcer,
     )
 
     recent: Deque[PipelineCycleResult] = deque(maxlen=25)
@@ -289,13 +324,15 @@ def run_cli(argv: Optional[List[str]] = None) -> int:
         mode_label = "SIMULATED LIVE"
         stream = simulated_stream(interval_sec=args.interval)
 
+    exit_code = 0
     try:
         sys.stdout.write(
-            render_dashboard(mode_label, True, 0, 0, 0, recent, audit_path=args.audit_log) + "\n"
+            render_dashboard(mode_label, dry_run, 0, 0, 0, recent, audit_path=args.audit_log) + "\n"
         )
         sys.stdout.flush()
 
         for pkt in stream:
+            enforcer.expire_blocks(now=pkt.timestamp)
             result = controller.process_packet(pkt)
             total_packets += 1
             evicted_total += len(result.evicted_flows)
@@ -319,14 +356,17 @@ def run_cli(argv: Optional[List[str]] = None) -> int:
                 break
     except PermissionError:
         print(
-            f"\n{AnsiStyle.RED}PermissionError:{AnsiStyle.RESET} Live raw-socket capture requires root privileges. "
-            f"Run with `sudo PYTHONPATH=. python3 main.py --live -i {args.interface}` or omit `--live` to run simulated live traffic."
+            f"\n{AnsiStyle.RED}PermissionError:{AnsiStyle.RESET} Live raw-socket capture or nftables requires root privileges. "
+            f"Run with `sudo PYTHONPATH=. python3 main.py --live -i <iface>` or keep dry-run mode."
         )
-        return 1
+        exit_code = 1
     except OSError as exc:
-        print(f"\n{AnsiStyle.RED}Interface error on '{args.interface}':{AnsiStyle.RESET} {exc}")
-        return 1
+        print(f"\n{AnsiStyle.RED}OS/Interface error:{AnsiStyle.RESET} {exc}")
+        exit_code = 1
     except KeyboardInterrupt:
         print(f"\n{AnsiStyle.CYAN}Stopped cleanly by user.{AnsiStyle.RESET}")
+    finally:
+        if not dry_run:
+            enforcer.cleanup()
 
-    return 0
+    return exit_code
