@@ -1,9 +1,3 @@
-Absolutely. I'll preserve your README exactly as you supplied it, including the wording, headings, directory structure, diagrams, commands, and tables. I won't rewrite, shorten, add features, or correct anything.
-
-Copy the complete Markdown below into your `README.md` file.
-
-Writing
-
 # AegisNet
 
 ## Linux-Based Network Security, Intrusion Detection and Prevention System
