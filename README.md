@@ -1,10 +1,10 @@
-# Aegis-Net-System
+# A E G I S - N E T - S Y S T E M
 
-**Aegis-Net-System** is a modular, zero-dependency Linux Intrusion Detection and Prevention System (IDPS) written in Python. It captures live or simulated network packets, tracks stateful 5-tuple flow telemetry across sliding time windows, scores anomalies with a hybrid heuristic + logistic regression engine, and enforces automated host mitigation via Linux `nftables` with strict safety guardrails.
+**Aegis-Net-System** is a modular, zero-dependency Linux Intrusion Detection and Prevention System (IDPS) built in Python. It captures live or simulated network packets, tracks stateful 5-tuple flow telemetry across sliding time windows, scores anomalies using a hybrid heuristic and logistic regression engine, and enforces automated host mitigation via Linux `nftables` with built-in safety guardrails.
 
 ---
 
-## Architecture & Pipeline
+## A R C H I T E C T U R E   A N D   P I P E L I N E
 
 ```text
 [Raw Frames / Simulated Stream]
@@ -33,10 +33,58 @@
    4. Control Loop & ANSI UI      -->  src/control/
       (CLI, JSON config, live HUD)      - Live metrics: packets, alerts, blocks,
                                           active blocks, evicted flows, top offender
+
+W H A T   I T   D O E S
+C O R E   F U N C T I O N A L I T Y
+
+    Continuous Flow Monitoring: Observes incoming network traffic across short and long time windows to catch sudden spikes, SYN bursts, and scanning patterns that isolated single-packet checks miss.
+
+    Hybrid Threat Classification: Evaluates traffic using transparent rule thresholds paired with a learned logistic regression score, producing clear verdicts (allow, alert, or block) and human-readable reasons.
+
+    Automated & Safe Mitigation: Blocks high-risk sources when enabled, protects trusted/allowlisted addresses, automatically expires temporary blocks after a configured TTL, and writes structured threat records to an audit log.
+
+    Real-Time Operator Visibility: Renders an ANSI terminal dashboard showing total packets processed, alerts, blocks, active blocks, evicted idle flows, and top offending sources.
+
+T E C H N I C A L   F U N C T I O N A L I T Y
+
+    Packet & Flow Telemetry (src/ingestion/): Parses IPv4 and IPv6 frames (TCP, UDP, ICMP, ICMPv6) from raw AF_PACKET sockets or deterministic traffic simulation, tracking per-flow packet counts, byte totals, flag ratios (SYN, ACK, RST), bidirectional byte asymmetry, inter-arrival times, and idle flow eviction.
+
+    Hybrid Scoring Engine (src/ml/ + scripts/train_model.py): Combines ThreatScorer rules with LogisticFlowModel (6-feature extraction, gradient-descent training, and JSON weight serialization) inside HybridThreatScorer.
+
+    Firewall & Audit Enforcement (src/mitigation/): Manages a dedicated nftables inet aegis_net table and input_guard chain, defaults to non-destructive dry_run=True, supports --enforce-live, enforces block TTL expiration via expire_blocks(), cleans up firewall state via cleanup(), and appends JSONL audit entries.
+
+    Configuration & Control (src/control/): Loads JSON configuration via AegisConfig, applies CLI overrides, runs bounded or continuous packet loops via AegisController, and drives the live CLI dashboard.
+
+S U P P O R T E D   P L A T F O R M S
+
+    Operating Systems: Linux (designed and tested on Kali Linux and standard Linux environments with Python 3 and nftables support).
+
+    Python Runtime: Python 3.x using the Python standard library (zero external third-party runtime dependencies required).
+
+    Networking Modes: Simulated traffic mode on standard user permissions, and live raw-socket packet capture / nftables enforcement on Linux with root or CAP_NET_RAW / firewall privileges.
+
+I N S T A L L A T I O N   A N D   S E T U P
+1. Clone the Repository
+Bash
+
+git clone [https://github.com/Ariixyyn2004/Aegis-Net-System.git](https://github.com/Ariixyyn2004/Aegis-Net-System.git)
+cd Aegis-Net-System
+
+2. Verify Environment & Train the ML Model
+Bash
+
+python3 --version
+nft --version
+ip -br a
+PYTHONPATH=. python3 scripts/train_model.py --output models/aegis_model.json
+
+P R O J E C T   S T R U C T U R E
+Plaintext
+
 Aegis-Net-System/
 |-- main.py                         # CLI entrypoint
 |-- config/
-|   `-- aegis_config.json           # Tunable windows, thresholds, ML weight, TTL & allowlist
+|   `-- aegis_config.json           # Default windows, thresholds, ML weight, TTL & allowlist
 |-- scripts/
 |   `-- train_model.py              # Trains and exports LogisticFlowModel JSON weights
 |-- src/
@@ -44,18 +92,41 @@ Aegis-Net-System/
 |   |-- ml/                         # ThreatScorer, LogisticFlowModel, HybridThreatScorer
 |   |-- mitigation/                 # FirewallEnforcer (nftables + JSONL audit logger)
 |   `-- control/                    # AegisConfig, AegisController, CLI & ANSI dashboard
-|-- tests/                          # Unit & end-to-end integration test suites
-`-- DOCS.md                         # Detailed engineering log, problems fixed & lessons learned
-PYTHONPATH=. python3 scripts/train_model.py --output models/aegis_model.json
+|-- tests/                          # Unit and integration test suites
+`-- DOCS.md                         # Engineering notes, bug fixes, and lessons learned
+
+K E Y   S E R V I C E S   E X P L A I N E D
+
+    Flow Ingestion Service (FlowAggregator): Maintains sliding short and long time windows per 5-tuple flow, prunes expired window entries, calculates flag ratios and inter-arrival metrics, and evicts idle flows.
+
+    Threat Scoring Service (ThreatScorer, LogisticFlowModel, HybridThreatScorer): Scores flow feature vectors using deterministic rules, logistic regression inference, or a configurable weighted blend of both.
+
+    Firewall & Audit Service (FirewallEnforcer): Translates block verdicts into controlled mitigation actions, enforces allowlists and TTL timers, records JSONL threat logs, and tears down its nftables table on exit.
+
+    Control & Dashboard Service (AegisController, AegisConfig, CLI): Coordinates packet ingestion, scoring, enforcement, configuration overrides, and live terminal status rendering.
+
+G E T T I N G   S T A R T E D   G U I D E
+1. Run a Safe Dry-Run Simulation with Audit Logging
+Bash
+
 PYTHONPATH=. python3 main.py \
   --config config/aegis_config.json \
   --ml-model models/aegis_model.json \
   --interval 0.1 \
   --max-packets 30 \
   --audit-log logs/aegis_audit.jsonl
-ip -br a
+
+2. Run Live Interface Monitoring & Enforcement
+
+Replace wlan0 with your active interface name from ip -br a:
+Bash
+
 sudo PYTHONPATH=. python3 main.py --live -i wlan0 --enforce-live --block-ttl 60.0 --audit-log logs/aegis_audit.jsonl
-PYTHONPATH=. python3 - << 'EOF'
+
+3. Run the Verification Test Suite
+Bash
+
+PYTHONPATH=. python3 - << 'PYEOF'
 import tempfile
 from pathlib import Path
 
@@ -91,3 +162,46 @@ t8.test_allowlist_protection_and_ttl_expiry_cycle()
 t8.test_dashboard_renders_threat_and_offender_metrics()
 
 print("ALL TESTS PASSED CLEANLY")
+PYEOF
+
+A D M I N   F E A T U R E S
+
+    JSON Configuration Profiles: Tune window lengths, rate thresholds, ML blending weight, block TTLs, and allowlists via config/aegis_config.json and --config.
+
+    Command-Line Overrides: Adjust runtime behavior on the fly (--block-ttl, --interval, --max-packets, --ml-model, --audit-log, --enforce-live).
+
+    Structured JSONL Audit Logs: Inspect timestamped threat events, scores, verdicts, and enforcement actions for post-incident review.
+
+    Live Telemetry HUD: Monitor flow activity, block counts, idle flow evictions, and top offending source IPs in real time.
+
+S E C U R I T Y   F E A T U R E S
+
+    Dry-Run by Default: Prevents accidental host lockouts during testing and tuning unless --enforce-live is explicitly passed.
+
+    Allowlist Protection: Exempts loopback and trusted addresses from automated blocking actions.
+
+    Time-Bounded Blocks (TTL): Automatically expires blocks after a set duration so transient or misclassified traffic does not remain blocked indefinitely.
+
+    Deterministic Teardown: Cleans up the dedicated nftables table on shutdown so firewall rules are not left behind when the process exits.
+
+A U T H O R
+
+Katlego Veronica Bosele — System design, implementation, testing, and Linux integration.
+A C K N O W L E D G M E N T S
+
+Built through iterative hands-on development, specification planning, Linux environment testing, and systematic debugging across packet telemetry, anomaly scoring, and host firewall integration.
+S U P P O R T S
+
+    Issues & Bug Reports: Open an issue in the Aegis-Net-System GitHub repository with reproduction steps, command flags, and relevant test or log output.
+
+    Configuration & Usage: Refer to config/aegis_config.json, DOCS.md, and the CLI help (python3 main.py --help) for runtime options.
+
+R O A D M A P
+
+    Expand feature engineering and evaluate trained models against richer labeled network capture datasets.
+
+    Add deeper protocol-specific inspection and richer operator reporting/export options.
+
+    Continue hardening live Linux test coverage, documentation, and portfolio presentation.
+
+At its core, the AegisNet motto is vigilance with restraint: watch network behavior continuously, detect anomalies early with clear signal and explainable scoring, and respond with disciplined, reversible defenses that protect the system without breaking legitimate access.
