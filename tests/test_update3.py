@@ -58,7 +58,13 @@ def test_syn_burst_and_port_scan_detection():
 
 def test_allowlist_protection_and_ttl_expiry_cycle():
     enforcer = FirewallEnforcer(dry_run=True, block_ttl_sec=10.0, allowlist=["127.0.0.1", "10.0.0.2"])
-    block_assessment = ThreatAssessment(score=0.95, verdict="block", reasons=["syn_flood_test"])
+    flow_key = ("198.51.100.55", "10.0.0.5", 44444, 22, "TCP")
+    block_assessment = ThreatAssessment(
+        flow_key=flow_key,
+        score=0.95,
+        verdict="block",
+        reasons=["syn_flood_test"],
+    )
 
     enforced_action = enforcer.enforce(block_assessment, now=100.0)
     assert enforced_action.action == "block"
