@@ -666,7 +666,13 @@ Live firewall enforcement can be explicitly requested using:
 bash
 
 ```bash
---enforce-live
+cd ~/Aegis-Net-System
+sudo env PYTHONPATH=. python3 main.py \
+  --live \
+  -i wlan0 \
+  --enforce-live \
+  --block-ttl 60.0 \
+  --audit-log logs/aegis_audit.jsonl
 ```
 
 This option should only be used in an authorized and controlled Linux environment.
