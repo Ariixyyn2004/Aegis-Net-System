@@ -1,6 +1,6 @@
 # AegisNet
 
-## Linux-Based Network Security, Intrusion Detection and Prevention System
+## An Autonomous AI-Powered Intrusion Detection and Self Healing System for Linux
 
 AegisNet is a security-focused network monitoring and defense system developed in Python for Linux environments. The project integrates network traffic analysis, sliding-window flow telemetry, hybrid rule-based and machine learning threat scoring, penetration-testing automation, and host-level firewall management through Linux `nftables`.
 
@@ -564,12 +564,12 @@ aegisnet/
 │   │   └── aegisnet_spec.tex
 │   │
 │   ├── diagrams/
-│   │   ├── diagram-01-system-overview.drawio
-│   │   ├── diagram-02-flow-ingestion.drawio
-│   │   ├── diagram-03-hybrid-scoring.drawio
-│   │   ├── diagram-04-firewall-mitigation.drawio
-│   │   ├── diagram-05-control-and-hud.drawio
-│   │   └── diagram-06-linux-env-and-git.drawio
+│   │   ├── fig1_system_architecture.png
+│   │   ├── fig2_uml_class.png
+│   │   ├── fig3_uml_sequence.png
+│   │   ├── fig4_erd_schema.png
+│   │   ├── fig5_lease_state_machine.png
+│   │   └── fig6_trust_boundaries.png
 │   │
 │   └── notes/
 │       ├── learning-cycles-45-15/
