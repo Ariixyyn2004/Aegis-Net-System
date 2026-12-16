@@ -810,12 +810,12 @@ The project includes six draw.io diagrams:
 
 | File | Description |
 | --- | --- |
-| `diagram-01-system-overview.drawio` | End-to-end AegisNet architecture |
-| `diagram-02-flow-ingestion.drawio` | Packet capture and five-tuple sliding-window telemetry |
-| `diagram-03-hybrid-scoring.drawio` | Rule thresholds, logistic regression, and verdicts |
-| `diagram-04-firewall-mitigation.drawio` | nftables mitigation, allowlist, TTL, and teardown |
-| `diagram-05-control-and-hud.drawio` | Configuration, CLI overrides, controller, and ANSI HUD |
-| `diagram-06-linux-env-and-git.drawio` | Kali live USB, privileges, and Git workflow |
+| fig1_system_architecture.png | End-to-end AegisNet architecture |
+| fig2_uml_class.png | UML class diagram showing core AegisNet components |
+| fig3_uml_sequence.png | UML sequence diagram illustrating real-time packet ingestion  |
+| fig4_erd_schema.png |Entity-relationship schema for SQLite WAL tables |
+| fig5_lease_state_machine.png | State machine governing ban lease transitions |
+|fig6_trust_boundaries.png |Trust boundaries and privilege separation in AegisNet |
 
 ### Development Notes
 
