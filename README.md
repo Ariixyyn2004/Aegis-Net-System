@@ -942,11 +942,11 @@ The project brings together concepts from network security, intrusion detection,
 
 ---
 
-## 24\. License
+## 24\. Copyright
 
-AegisNet is intended to be distributed under the Apache License, Version 2.0.
+© 2026 AegisNet Project. All rights reserved.
 
-The complete licensing terms are provided in the repository's LICENSE file.
+The source code and original materials in this repository are publicly available for viewing and educational assessment. No permission is granted to copy, modify, redistribute or commercially use the project without prior written permission from the copyright holder..
 
 Copyright © 2026 Katlego Veronica Bosele.
 
